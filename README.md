@@ -37,7 +37,7 @@ Angie подключается из `download.angie.software` под реаль�
 
 1.  **Скачать скрипт:**
     ```bash
-    wget -O setup.sh https://raw.githubusercontent.com/saym101/setup/main/lamp.sh
+    wget -O lamp.sh [https://raw.githubusercontent.com/saym101/setup/main/lamp.sh](https://raw.githubusercontent.com/saym101/-LAMP-Apache-Angie-PHP-/main/lamp.sh)
     ```
 
 2.  **Сделать исполняемым:**
