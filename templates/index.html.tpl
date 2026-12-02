@@ -19,7 +19,10 @@
         <p><strong>Домен:</strong> {{SITE_DOMAIN}}</p>
         <p><strong>Веб-сервер:</strong> <span class="{{WEB_SERVER_CLASS}}">{{WEB_SERVER_NAME}}</span></p>
         <p><strong>PHP:</strong> <span class="{{PHP_CLASS}}">{{PHP_NAME}}</span></p>
-    </div>
+   </div> 
+<div class="info">
+<p><strong>Не забудьте удалить этот файл</strong> </p>
+ </div>
     {{PHP_LINK}}
     <p><small>Установлено: <a href="https://github.com/saym101/-LAMP-Apache-Angie-PHP-" target="_blank">lamp.sh v{{SCRIPT_VERSION}}</a></small></p>
 </body>
