@@ -31,9 +31,26 @@ Angie подключается из `download.angie.software` под реаль�
 
 ## Быстрый старт
 
-```bash
-sudo bash lamp.sh
-```
+## 🚀 Быстрый старт
+
+> **Внимание:** скрипт должен быть запущен от **root** или через **sudo**.
+
+1.  **Скачать скрипт:**
+    ```bash
+    wget -O setup.sh https://raw.githubusercontent.com/saym101/setup/main/lamp.sh
+    ```
+
+2.  **Сделать исполняемым:**
+    ```bash
+    chmod +x lamp.sh
+    ```
+
+3.  **Запустить:**
+    ```bash
+    sudo ./lamp.sh
+    ```
+
+---
 
 После запуска выберите в меню:
 
