@@ -1,9 +1,9 @@
 #!/bin/bash
-# lamp.sh v4.1.7 — Установка LAMP/LEMP на Debian 12/13 и Ubuntu 22.04+
+# lamp.sh v4.1.8 — Установка LAMP/LEMP на Debian 12/13 и Ubuntu 22.04+
 # Репозиторий: https://github.com/saym101/-LAMP-Apache-Angie-PHP-/
 # Лицензия: MIT
 
-readonly SCRIPT_VERSION="4.1.7"
+readonly SCRIPT_VERSION="4.1.8"
 # Версия PHP не зашита жёстко: берётся из уже установленного пакета
 # (detect_state) либо, при первой установке, определяется как штатная
 # для этого релиза ОС (php_recommended_version).
@@ -153,10 +153,24 @@ provision_php_repo() {
             chmod 644 "$pin_file"
             ;;
         ubuntu)
+            if ! curl -fsSL --max-time 15 -o /dev/null \
+                "https://ppa.launchpadcontent.net/ondrej/php/ubuntu/dists/${VERSION_CODENAME}/Release" 2>/dev/null; then
+                log_msg y "PPA ondrej/php пока не поддерживает Ubuntu ${VERSION_ID} (${VERSION_CODENAME}) — сторонний репозиторий PHP пропущен"
+                return 1
+            fi
             ensure_package software-properties-common || return 1
             add-apt-repository -y ppa:ondrej/php >/dev/null 2>&1 \
                 || { log_msg y "Не удалось подключить ppa:ondrej/php — сторонний репозиторий PHP пропущен"; return 1; }
+            if ! apt_update; then
+                log_msg y "Не удалось обновить индекс после подключения ppa:ondrej/php — отключаю его"
+                rm -f /etc/apt/sources.list.d/ondrej-ubuntu-php-*.sources /etc/apt/sources.list.d/ondrej-ubuntu-php-*.list
+                apt-get update -qq >/dev/null 2>&1
+                return 1
+            fi
             printf 'Package: *\nPin: release o=LP-PPA-ondrej-php\nPin-Priority: 100\n' > "$pin_file"
+            chmod 644 "$pin_file"
+            log_msg c "Сторонний репозиторий PHP подключён (низкий приоритет) — для другой версии: apt install phpX.Y-fpm"
+            return 0
             ;;
         *)
             return 1
@@ -320,6 +334,7 @@ setup_angie() {
 
 prepare_angie_repo() {
     local key_file="/usr/share/keyrings/angie-archive-keyring.gpg" key_tmp
+    local repo_id repo_ver repo_suite release_url
     mkdir -p /usr/share/keyrings
     key_tmp=$(mktemp /usr/share/keyrings/angie-archive-keyring.gpg.XXXXXX) \
         || { log_msg r "Не удалось создать временный файл ключа Angie"; return 1; }
@@ -335,15 +350,33 @@ prepare_angie_repo() {
     fi
     # shellcheck disable=SC1091
     . /etc/os-release
+    repo_id="$ID"; repo_ver="$VERSION_ID"; repo_suite="$VERSION_CODENAME"
+    # Сначала проверяем наличие официального репозитория именно для этой ОС.
+    # Если для свежего релиза Ubuntu пакетов ещё нет, берём официальный же
+    # пакет для Ubuntu 24.04 (noble): он ставится и работает на 26.10+.
+    release_url="https://download.angie.software/angie/${repo_id}/${repo_ver}/dists/${repo_suite}/Release"
+    if ! curl -fsSL --max-time 15 -o /dev/null "$release_url" 2>/dev/null; then
+        if [[ "$repo_id" == "ubuntu" ]] && curl -fsSL --max-time 15 -o /dev/null \
+            "https://download.angie.software/angie/ubuntu/24.04/dists/noble/Release" 2>/dev/null; then
+            log_msg y "Официального репозитория Angie для Ubuntu ${repo_ver} (${repo_suite}) пока нет — использую официальный пакет для Ubuntu 24.04 (noble)."
+            repo_ver="24.04"; repo_suite="noble"
+        else
+            log_msg r "Репозиторий Angie недоступен для ${repo_id} ${repo_ver} (${repo_suite}) — апстрим ещё не собрал пакеты под эту версию ОС."
+            rm -f "$key_file"
+            return 1
+        fi
+    fi
     printf 'deb [signed-by=/usr/share/keyrings/angie-archive-keyring.gpg] https://download.angie.software/angie/%s/%s %s main\n' \
-        "$ID" "$VERSION_ID" "$VERSION_CODENAME" > /etc/apt/sources.list.d/angie.list
+        "$repo_id" "$repo_ver" "$repo_suite" > /etc/apt/sources.list.d/angie.list
     if ! apt-get update; then
         log_msg r "Не удалось обновить индекс пакетов Angie; причина указана выше"
+        rm -f /etc/apt/sources.list.d/angie.list "$key_file"
+        apt-get update -qq >/dev/null 2>&1
         return 1
     fi
     if ! apt_pkg_available angie; then
-        log_msg r "Репозиторий Angie недоступен для ${ID} ${VERSION_ID} (${VERSION_CODENAME}) — судя по всему, апстрим ещё не собирает пакеты под эту версию ОС"
-        rm -f /etc/apt/sources.list.d/angie.list /usr/share/keyrings/angie-archive-keyring.gpg
+        log_msg r "Репозиторий Angie недоступен для ${repo_id} ${repo_ver} (${repo_suite}) — в нём нет пакета angie."
+        rm -f /etc/apt/sources.list.d/angie.list "$key_file"
         apt-get update -qq >/dev/null 2>&1
         return 1
     fi
@@ -535,6 +568,14 @@ setup_mariadb() {
 
     # Пароль: только буквы и цифры, 20 символов
     local root_pass creds_tmp="${CREDS_FILE}.tmp.$$" mysql_cfg="/root/.lamp-mariadb-client.$$"
+    # MariaDB 11.8+ (Ubuntu 26.10) больше не ставит симлинк mysql — берём mariadb.
+    local mysql_cmd="mysql" i
+    command -v mysql >/dev/null 2>&1 || mysql_cmd="mariadb"
+    # Даём серверу время поднять сокет после первого запуска.
+    for i in $(seq 1 30); do
+        "$mysql_cmd" -u root -e "SELECT 1" >/dev/null 2>&1 && break
+        sleep 1
+    done
     root_pass=$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 20)
     cat > "$creds_tmp" <<EOF
 MariaDB root credentials
@@ -542,13 +583,13 @@ MariaDB root credentials
 Host:     localhost
 User:     root
 Password: ${root_pass}
-Строка:   mysql -u root -p'${root_pass}'
+Строка:   ${mysql_cmd} -u root -p'${root_pass}'
 EOF
     chmod 600 "$creds_tmp" || { rm -f "$creds_tmp"; log_msg r "Не удалось защитить файл с паролем MariaDB"; return 1; }
     printf '[client]\nuser=root\npassword=%s\n' "$root_pass" > "$mysql_cfg"
     chmod 600 "$mysql_cfg" || { rm -f "$creds_tmp" "$mysql_cfg"; log_msg r "Не удалось защитить временную конфигурацию MariaDB"; return 1; }
 
-    if ! mysql -u root -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '${root_pass}'" 2>/dev/null; then
+    if ! "$mysql_cmd" -u root -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '${root_pass}'" 2>/dev/null; then
         rm -f "$creds_tmp" "$mysql_cfg"
         log_msg r "Не удалось установить пароль MariaDB; файл с паролем не заменён"
         return 1
@@ -557,7 +598,7 @@ EOF
     mv -f "$creds_tmp" "$CREDS_FILE" \
         || { rm -f "$mysql_cfg"; log_msg r "Пароль MariaDB сохранён во временном файле $creds_tmp; перенесите его в $CREDS_FILE"; return 1; }
 
-    if ! mysql --defaults-extra-file="$mysql_cfg" <<SQL 2>/dev/null
+    if ! "$mysql_cmd" --defaults-extra-file="$mysql_cfg" <<SQL 2>/dev/null
 DELETE FROM mysql.user WHERE User='';
 DELETE FROM mysql.user WHERE User='root' AND Host NOT IN ('localhost','127.0.0.1','::1');
 DROP DATABASE IF EXISTS test;
